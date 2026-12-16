@@ -1,0 +1,96 @@
+"""Command line: analyze a posting, chat with the copilot, list and update jobs."""
+import argparse
+import os
+from pathlib import Path
+
+from .db import STATUSES, Tracker
+from .profile import Profile
+from .tools import Toolbox
+
+HOME = Path(os.environ.get("COPILOT_HOME", ".")).expanduser()
+
+
+def _toolbox() -> Toolbox:
+    profile_dir = HOME / "profile"
+    if not profile_dir.exists():
+        raise SystemExit(f"Missing {profile_dir}/ - put your CV (.tex/.md/.txt) and project notes there.")
+    profile = Profile(profile_dir)
+    print(f"profile: {len(profile.chunks)} chunks from {profile_dir}")
+    return Toolbox(Tracker(HOME / "jobs.db"), profile, HOME / "reports")
+
+
+def _agent(toolbox: Toolbox):
+    from .agent import Agent
+    return Agent(toolbox, trace_path=HOME / "traces.jsonl")
+
+
+def _print_stats(stats) -> None:
+    print(f"\n[{stats.steps} steps, {stats.tool_calls} tool calls, "
+          f"{stats.input_tokens} in / {stats.output_tokens} out tokens, {stats.seconds:.1f} s]")
+
+
+def cmd_analyze(args) -> None:
+    agent = _agent(_toolbox())
+    answer, stats = agent.ask(f"Analyse this job posting for me: {args.source}")
+    print("\n" + answer)
+    _print_stats(stats)
+
+
+def cmd_chat(args) -> None:
+    agent = _agent(_toolbox())
+    print("Chat with your copilot. Empty line or Ctrl+D to exit.")
+    while True:
+        try:
+            text = input("\nyou> ").strip()
+        except EOFError:
+            break
+        if not text:
+            break
+        answer, stats = agent.ask(text)
+        print("\ncopilot> " + answer)
+        _print_stats(stats)
+
+
+def cmd_jobs(args) -> None:
+    tracker = Tracker(HOME / "jobs.db")
+    jobs = tracker.list_jobs(args.status)
+    if not jobs:
+        print("No jobs tracked yet.")
+    for j in jobs:
+        nxt = f" | next: {j['next_action']} ({j['next_action_date']})" if j["next_action"] else ""
+        print(f"#{j['id']:<3} [{j['status']:<12}] fit {j['fit_score'] or '-':>2}  "
+              f"{j['company']} - {j['title']}{nxt}")
+
+
+def cmd_status(args) -> None:
+    Tracker(HOME / "jobs.db").set_status(args.job_id, args.status, args.note)
+    print(f"job {args.job_id} -> {args.status}")
+
+
+def main() -> None:
+    p = argparse.ArgumentParser(prog="copilot", description="Job-search copilot")
+    sub = p.add_subparsers(required=True)
+
+    a = sub.add_parser("analyze", help="analyse a job posting (URL or .txt/.html file)")
+    a.add_argument("source")
+    a.set_defaults(fn=cmd_analyze)
+
+    c = sub.add_parser("chat", help="free conversation with tool access")
+    c.set_defaults(fn=cmd_chat)
+
+    j = sub.add_parser("jobs", help="list tracked jobs")
+    j.add_argument("--status", choices=STATUSES)
+    j.set_defaults(fn=cmd_jobs)
+
+    s = sub.add_parser("status", help="update a job's status")
+    s.add_argument("job_id", type=int)
+    s.add_argument("status", choices=STATUSES)
+    s.add_argument("--note")
+    s.set_defaults(fn=cmd_status)
+
+    args = p.parse_args()
+    args.fn(args)
+
+
+if __name__ == "__main__":
+    main()

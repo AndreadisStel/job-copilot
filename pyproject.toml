@@ -1,0 +1,24 @@
+[project]
+name = "job-copilot"
+version = "0.1.0"
+description = "An LLM agent that analyses job postings against my own documents and tracks applications"
+requires-python = ">=3.11"
+dependencies = [
+    "anthropic>=0.40",
+    "httpx>=0.27",
+    "beautifulsoup4>=4.12",
+    "rank-bm25>=0.2.2",
+]
+
+[project.optional-dependencies]
+dev = ["pytest>=8"]
+
+[project.scripts]
+copilot = "copilot.cli:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["copilot"]
