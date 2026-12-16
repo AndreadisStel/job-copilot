@@ -4,7 +4,7 @@ version = "0.1.0"
 description = "An LLM agent that analyses job postings against my own documents and tracks applications"
 requires-python = ">=3.11"
 dependencies = [
-    "anthropic>=0.40",
+    "anthropic>=2.20",
     "httpx>=0.27",
     "beautifulsoup4>=4.12",
     "rank-bm25>=0.2.2",

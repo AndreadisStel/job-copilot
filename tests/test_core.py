@@ -1,6 +1,8 @@
 import json
 from types import SimpleNamespace as NS
 
+import anthropic
+import httpx2
 import pytest
 
 from copilot.agent import Agent
@@ -118,8 +120,12 @@ def test_agent_loop_runs_tools_and_finishes(box, tmp_path):
     assert [r["tool_use_id"] for r in results] == ["t1", "t2"]
     assert not any(r["is_error"] for r in results)
     assert box.tracker.get(1)["report_path"].endswith(".md")
+    assert stats.status == "ok"
     trace = [json.loads(l) for l in (tmp_path / "t.jsonl").read_text().splitlines()]
-    assert [r["event"] for r in trace] == ["tool", "tool", "tool", "final"]
+    assert [r["event"] for r in trace] == ["llm", "tool", "tool", "llm", "tool", "llm", "end"]
+    # every line belongs to the same run, and tool lines know their step
+    assert {r["run_id"] for r in trace} == {stats.run_id}
+    assert [r["step"] for r in trace if r["event"] == "tool"] == [1, 1, 2]
 
 
 def test_agent_stops_at_max_steps(box, tmp_path):
@@ -127,4 +133,48 @@ def test_agent_stops_at_max_steps(box, tmp_path):
     agent = Agent(box, client=FakeClient(loop), model="test", max_steps=3,
                   trace_path=None, verbose=False)
     answer, stats = agent.ask("loop")
-    assert "maximum" in answer and stats.steps == 3
+    assert "maximum" in answer and stats.steps == 3 and stats.status == "max_steps"
+    assert agent.messages == []  # failed run rolled back
+
+
+def test_truncated_reply_does_not_run_tools(box, tmp_path):
+    # the reply was cut off in the middle of a tool call: the call must not run
+    script = [_resp([NS(type="text", text="Saving now"),
+                     _tool_use("t1", "save_job", {"company": "Acme", "title": "GPU Eng"})], "max_tokens")]
+    agent = Agent(box, client=FakeClient(script), model="test", trace_path=None, verbose=False)
+    answer, stats = agent.ask("Analyse this posting")
+    assert stats.status == "truncated" and "max_tokens" in answer
+    assert box.tracker.list_jobs() == []
+    assert agent.messages == []
+
+
+def test_refusal_is_reported(box):
+    resp = _resp([], "refusal")
+    resp.stop_details = NS(type="refusal", category="cyber")
+    agent = Agent(box, client=FakeClient([resp]), model="test", trace_path=None, verbose=False)
+    answer, stats = agent.ask("something")
+    assert stats.status == "refused" and "declined" in answer
+
+
+class FailingClient:
+    def __init__(self, exc):
+        self.exc = exc
+        self.messages = self
+
+    def create(self, **kwargs):
+        raise self.exc
+
+
+def test_api_errors_end_the_run_cleanly(box, tmp_path):
+    req = httpx2.Request("POST", "https://api.anthropic.com/v1/messages")
+    errors = [anthropic.APIConnectionError(request=req),
+              anthropic.RateLimitError("rate limited", response=httpx2.Response(429, request=req), body=None)]
+    for exc in errors:
+        agent = Agent(box, client=FailingClient(exc), model="test",
+                      trace_path=tmp_path / "t.jsonl", verbose=False)
+        agent.messages = [{"role": "user", "content": "earlier"}, {"role": "assistant", "content": "ok"}]
+        answer, stats = agent.ask("Analyse this posting")
+        assert stats.status == "api_error" and answer.startswith("Stopped")
+        assert len(agent.messages) == 2  # earlier chat history kept, failed turn removed
+    last = json.loads((tmp_path / "t.jsonl").read_text().splitlines()[-1])
+    assert last["event"] == "end" and "RateLimitError" in last["error"]

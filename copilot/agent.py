@@ -2,9 +2,12 @@
 import json
 import os
 import time
+import uuid
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
+
+import anthropic
 
 from .tools import TOOL_SPECS, Toolbox
 
@@ -30,57 +33,108 @@ Honesty rules, which override everything else:
 - Be direct about poor fits.
 """
 
+# Stop reasons that mean "the model finished its answer". Anything else needs special handling.
+FINAL_STOP_REASONS = {"end_turn", "stop_sequence"}
+
 
 @dataclass
 class RunStats:
+    run_id: str = ""
+    status: str = "ok"          # ok | max_steps | truncated | refused | api_error
     steps: int = 0
     tool_calls: int = 0
     input_tokens: int = 0
     output_tokens: int = 0
+    cache_read_tokens: int = 0
+    cache_write_tokens: int = 0
     seconds: float = 0.0
     tools_used: list[str] = field(default_factory=list)
 
 
 class Agent:
     def __init__(self, toolbox: Toolbox, client=None, model: str = DEFAULT_MODEL,
-                 max_steps: int = 25, trace_path: str | Path | None = "traces.jsonl", verbose: bool = True):
+                 max_steps: int = 25, max_tokens: int = 8000,
+                 trace_path: str | Path | None = "traces.jsonl", verbose: bool = True):
         if client is None:
-            import anthropic
             client = anthropic.Anthropic()  # reads ANTHROPIC_API_KEY from the environment
         self.client = client
         self.toolbox = toolbox
         self.model = model
         self.max_steps = max_steps
+        self.max_tokens = max_tokens
         self.trace_path = Path(trace_path) if trace_path else None
         self.verbose = verbose
         self.messages: list[dict] = []
 
-    def _log(self, record: dict) -> None:
+    def _log(self, stats: RunStats, record: dict) -> None:
+        """Append one trace line. Every line carries the run id, so lines can be grouped per run."""
         if self.trace_path:
+            line = {"run_id": stats.run_id, "ts": round(time.time(), 3), **record}
             with self.trace_path.open("a", encoding="utf-8") as f:
-                f.write(json.dumps(record, ensure_ascii=False) + "\n")
+                f.write(json.dumps(line, ensure_ascii=False) + "\n")
+
+    def _finish(self, stats: RunStats, start: float, status: str, text: str,
+                **extra) -> tuple[str, RunStats]:
+        stats.status = status
+        stats.seconds = time.perf_counter() - start
+        self._log(stats, {"event": "end", "model": self.model, **stats.__dict__, **extra})
+        return text, stats
 
     def ask(self, user_text: str) -> tuple[str, RunStats]:
         """Send one user message and run the tool loop until the model gives a final answer."""
-        stats = RunStats()
+        stats = RunStats(run_id=uuid.uuid4().hex[:12])
         start = time.perf_counter()
+        # If this run fails, we cut the history back to here, so a chat session stays valid.
+        history_len = len(self.messages)
         self.messages.append({"role": "user", "content": user_text})
         system = SYSTEM_PROMPT.format(today=date.today().isoformat())
 
-        for _ in range(self.max_steps):
-            stats.steps += 1
-            resp = self.client.messages.create(model=self.model, max_tokens=8000, system=system,
-                                               tools=TOOL_SPECS, messages=self.messages)
-            stats.input_tokens += resp.usage.input_tokens
-            stats.output_tokens += resp.usage.output_tokens
-            self.messages.append({"role": "assistant", "content": resp.content})
+        def fail(status: str, text: str, **extra) -> tuple[str, RunStats]:
+            del self.messages[history_len:]
+            return self._finish(stats, start, status, text, **extra)
 
+        for step in range(1, self.max_steps + 1):
+            stats.steps = step
+            t0 = time.perf_counter()
+            try:
+                resp = self.client.messages.create(model=self.model, max_tokens=self.max_tokens,
+                                                   system=system, tools=TOOL_SPECS,
+                                                   messages=self.messages)
+            except anthropic.APIStatusError as exc:      # HTTP 4xx/5xx, after the SDK's own retries
+                return fail("api_error", f"Stopped: the API returned HTTP {exc.status_code}.",
+                            error=f"{type(exc).__name__}: {exc.message}")
+            except anthropic.APIConnectionError as exc:  # no network, timeout
+                return fail("api_error", "Stopped: could not reach the API.",
+                            error=f"{type(exc).__name__}: {exc}")
+
+            usage = resp.usage
+            cache_read = getattr(usage, "cache_read_input_tokens", 0) or 0
+            cache_write = getattr(usage, "cache_creation_input_tokens", 0) or 0
+            stats.input_tokens += usage.input_tokens
+            stats.output_tokens += usage.output_tokens
+            stats.cache_read_tokens += cache_read
+            stats.cache_write_tokens += cache_write
+            self._log(stats, {"event": "llm", "step": step, "stop_reason": resp.stop_reason,
+                              "ms": round((time.perf_counter() - t0) * 1000),
+                              "input_tokens": usage.input_tokens, "output_tokens": usage.output_tokens,
+                              "cache_read_tokens": cache_read, "cache_write_tokens": cache_write})
+            text = "".join(b.text for b in resp.content if b.type == "text")
+
+            if resp.stop_reason in FINAL_STOP_REASONS:
+                self.messages.append({"role": "assistant", "content": resp.content})
+                return self._finish(stats, start, "ok", text)
+            if resp.stop_reason == "max_tokens":
+                # The reply was cut off. A half-written tool call must never be executed.
+                return fail("truncated", "Stopped: the reply hit the max_tokens limit and is "
+                                         "incomplete.\n\n" + text)
+            if resp.stop_reason == "refusal":
+                category = getattr(getattr(resp, "stop_details", None), "category", None)
+                return fail("refused", "Stopped: the model declined this request.",
+                            refusal_category=category)
             if resp.stop_reason != "tool_use":
-                text = "".join(b.text for b in resp.content if b.type == "text")
-                stats.seconds = time.perf_counter() - start
-                self._log({"event": "final", "model": self.model, **stats.__dict__})
-                return text, stats
+                return fail("api_error", f"Stopped: unexpected stop reason {resp.stop_reason!r}.")
 
+            self.messages.append({"role": "assistant", "content": resp.content})
             results = []
             for block in resp.content:
                 if block.type != "tool_use":
@@ -92,13 +146,12 @@ class Agent:
                     print(f"  -> {block.name}({preview})")
                 t0 = time.perf_counter()
                 content, is_error = self.toolbox.run(block.name, block.input)
-                self._log({"event": "tool", "name": block.name, "input": block.input,
-                           "is_error": is_error, "ms": round((time.perf_counter() - t0) * 1000),
-                           "output_chars": len(content)})
+                self._log(stats, {"event": "tool", "step": step, "name": block.name,
+                                  "input": block.input, "is_error": is_error,
+                                  "ms": round((time.perf_counter() - t0) * 1000),
+                                  "output_chars": len(content)})
                 results.append({"type": "tool_result", "tool_use_id": block.id,
                                 "content": content, "is_error": is_error})
             self.messages.append({"role": "user", "content": results})
 
-        stats.seconds = time.perf_counter() - start
-        self._log({"event": "max_steps", **stats.__dict__})
-        return "Stopped: reached the maximum number of steps.", stats
+        return fail("max_steps", "Stopped: reached the maximum number of steps.")

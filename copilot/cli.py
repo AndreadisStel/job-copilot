@@ -25,7 +25,8 @@ def _agent(toolbox: Toolbox):
 
 
 def _print_stats(stats) -> None:
-    print(f"\n[{stats.steps} steps, {stats.tool_calls} tool calls, "
+    status = "" if stats.status == "ok" else f"status: {stats.status}, "
+    print(f"\n[{status}run {stats.run_id}, {stats.steps} steps, {stats.tool_calls} tool calls, "
           f"{stats.input_tokens} in / {stats.output_tokens} out tokens, {stats.seconds:.1f} s]")
 
 
@@ -34,6 +35,8 @@ def cmd_analyze(args) -> None:
     answer, stats = agent.ask(f"Analyse this job posting for me: {args.source}")
     print("\n" + answer)
     _print_stats(stats)
+    if stats.status != "ok":
+        raise SystemExit(1)  # non-zero exit code, so scripts and CI can see the run failed
 
 
 def cmd_chat(args) -> None:
