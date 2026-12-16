@@ -1,0 +1,130 @@
+import json
+from types import SimpleNamespace as NS
+
+import pytest
+
+from copilot.agent import Agent
+from copilot.db import Tracker
+from copilot.profile import Profile, chunk_text
+from copilot.tools import Toolbox
+
+
+@pytest.fixture
+def box(tmp_path):
+    prof = tmp_path / "profile"
+    prof.mkdir()
+    (prof / "cv.tex").write_text(
+        r"\section*{Experience}" "\n"
+        r"\textbf{ML Engineering Intern -- Medoid AI}" "\n"
+        r"\item Built a RAG evaluation pipeline with RAGAS and LLM-as-judge." "\n\n"
+        r"\section*{Projects}" "\n"
+        r"\item Distributed k-NN search with MPI; graphlet transformations in CUDA." "\n")
+    (prof / "notes.md").write_text("Thesis: transformer for EEG, PyTorch, transfer learning.\n")
+    return Toolbox(Tracker(tmp_path / "jobs.db"), Profile(prof), tmp_path / "reports")
+
+
+def test_profile_search_finds_evidence(box):
+    hits = box.profile.search("CUDA MPI distributed", k=3)
+    assert hits and hits[0]["source"] == "cv.tex"
+    assert "CUDA" in hits[0]["text"]
+
+
+def test_profile_search_no_match(box):
+    assert box.profile.search("kubernetes helm") == []
+
+
+def test_chunking_respects_size():
+    text = "\n\n".join("word " * 50 for _ in range(10))
+    chunks = chunk_text(text, "x", max_chars=600)
+    assert len(chunks) > 1 and all(len(c.text) <= 600 for c in chunks)
+
+
+def test_tracker_upsert_and_status(tmp_path):
+    t = Tracker(tmp_path / "j.db")
+    a = t.upsert_job("Acme", "ML Engineer", fit_score=7)
+    b = t.upsert_job("Acme", "ML Engineer", summary="updated")
+    assert a == b
+    t.set_status(a, "applied", "sent CV")
+    job = t.get(a)
+    assert job["status"] == "applied" and job["summary"] == "updated" and job["fit_score"] == 7
+    assert [e["kind"] for e in t.events(a)] == ["created", "updated", "status:applied"]
+    with pytest.raises(ValueError):
+        t.set_status(a, "bogus")
+
+
+def test_due_actions(tmp_path):
+    t = Tracker(tmp_path / "j.db")
+    t.upsert_job("A", "x", next_action="follow up", next_action_date="2000-01-01")
+    t.upsert_job("B", "y", next_action="later", next_action_date="2999-01-01")
+    assert [j["company"] for j in t.due_actions(7)] == ["A"]
+
+
+def test_tool_errors_are_returned_not_raised(box):
+    content, is_error = box.run("update_job_status", {"job_id": 999, "status": "applied"})
+    assert is_error and "no job" in content
+    content, is_error = box.run("nonexistent", {})
+    assert is_error
+
+
+def test_fetch_local_file_and_short_text(box, tmp_path):
+    f = tmp_path / "ad.txt"
+    f.write_text("Requirements: Python, PyTorch, CUDA. " * 20)
+    content, is_error = box.run("fetch_job_posting", {"source": str(f)})
+    assert not is_error and "PyTorch" in content
+    short = tmp_path / "short.txt"
+    short.write_text("login required")
+    content, is_error = box.run("fetch_job_posting", {"source": str(short)})
+    assert is_error and "login" in content
+
+
+class FakeClient:
+    """Plays back scripted model responses so the loop can be tested without the API."""
+
+    def __init__(self, script):
+        self.script = list(script)
+        self.calls = []
+        self.messages = self
+
+    def create(self, **kwargs):
+        self.calls.append({**kwargs, "messages": list(kwargs["messages"])})
+        return self.script.pop(0)
+
+
+def _tool_use(id_, name, inp):
+    return NS(type="tool_use", id=id_, name=name, input=inp)
+
+
+def _resp(blocks, stop):
+    return NS(content=blocks, stop_reason=stop, usage=NS(input_tokens=100, output_tokens=20))
+
+
+def test_agent_loop_runs_tools_and_finishes(box, tmp_path):
+    script = [
+        _resp([_tool_use("t1", "search_profile", {"query": "CUDA"}),
+               _tool_use("t2", "save_job", {"company": "Acme", "title": "GPU Eng", "fit_score": 7})],
+              "tool_use"),
+        _resp([_tool_use("t3", "write_report", {"job_id": 1, "markdown": "# Fit\nGood."})], "tool_use"),
+        _resp([NS(type="text", text="Saved. Fit 7/10.")], "end_turn"),
+    ]
+    client = FakeClient(script)
+    agent = Agent(box, client=client, model="test", trace_path=tmp_path / "t.jsonl", verbose=False)
+    answer, stats = agent.ask("Analyse this posting")
+
+    assert answer == "Saved. Fit 7/10."
+    assert stats.steps == 3 and stats.tool_calls == 3
+    assert stats.input_tokens == 300
+    # tool results go back with matching ids
+    results = client.calls[1]["messages"][-1]["content"]
+    assert [r["tool_use_id"] for r in results] == ["t1", "t2"]
+    assert not any(r["is_error"] for r in results)
+    assert box.tracker.get(1)["report_path"].endswith(".md")
+    trace = [json.loads(l) for l in (tmp_path / "t.jsonl").read_text().splitlines()]
+    assert [r["event"] for r in trace] == ["tool", "tool", "tool", "final"]
+
+
+def test_agent_stops_at_max_steps(box, tmp_path):
+    loop = [_resp([_tool_use(f"t{i}", "list_jobs", {})], "tool_use") for i in range(5)]
+    agent = Agent(box, client=FakeClient(loop), model="test", max_steps=3,
+                  trace_path=None, verbose=False)
+    answer, stats = agent.ask("loop")
+    assert "maximum" in answer and stats.steps == 3
