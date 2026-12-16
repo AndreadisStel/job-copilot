@@ -7,36 +7,56 @@ from pathlib import Path
 from .db import STATUSES, Tracker
 from .fetch import fetch_posting
 from .profile import Profile
+from .report import ANALYSIS_SCHEMA, check_analysis, render_markdown
 
+# Every tool is strict: the API guarantees that tool inputs match the schema. Strict schemas
+# need "additionalProperties": false on every object and can't use minimum/maximum, so range
+# checks (fit_score, k) are done in Python.
 TOOL_SPECS = [
     {
         "name": "fetch_job_posting",
         "description": "Download a job posting and return its text. Accepts a URL or a local "
                        "file path (.txt or .html). LinkedIn often needs a login, so a file may be given instead.",
+        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {"source": {"type": "string", "description": "URL or local file path"}},
             "required": ["source"],
+            "additionalProperties": False,
         },
     },
     {
         "name": "search_profile",
         "description": "Search the candidate's own documents (CV, project READMEs, notes) for evidence "
-                       "related to a requirement. Returns the best-matching passages with their source file. "
-                       "Call it once per requirement, using the key technical words of that requirement.",
+                       "related to a requirement. Returns the best-matching passages, each with an id "
+                       "such as 'cv.tex#3' that you cite as evidence. Call it once per requirement, "
+                       "using the key technical words of that requirement.",
+        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {
                 "query": {"type": "string"},
-                "k": {"type": "integer", "description": "number of passages, default 4", "minimum": 1, "maximum": 10},
+                "k": {"type": "integer", "description": "number of passages, 1 to 10, default 4"},
             },
             "required": ["query"],
+            "additionalProperties": False,
         },
     },
     {
+        "name": "submit_analysis",
+        "description": "Submit the finished fit analysis of a job posting. The code checks it: every "
+                       "STRONG or PARTIAL rating and every CV bullet must cite chunk ids returned by "
+                       "search_profile in this run, and a GAP cites none. If the check fails you get "
+                       "the list of problems: fix them and call this tool again. On success the job "
+                       "is saved in the tracker and the report is written. Returns the job id.",
+        "strict": True,
+        "input_schema": ANALYSIS_SCHEMA,
+    },
+    {
         "name": "save_job",
-        "description": "Create or update a job in the application tracker. Jobs are identified by "
-                       "company + title. Returns the job id.",
+        "description": "Create or update a job in the application tracker, for example to set a next "
+                       "action. Jobs are identified by company + title. Returns the job id.",
+        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {
@@ -44,17 +64,19 @@ TOOL_SPECS = [
                 "title": {"type": "string"},
                 "url": {"type": "string"},
                 "location": {"type": "string"},
-                "fit_score": {"type": "integer", "minimum": 1, "maximum": 10},
+                "fit_score": {"type": "integer", "description": "1 to 10"},
                 "summary": {"type": "string", "description": "one or two sentences on the role and the fit"},
                 "next_action": {"type": "string"},
-                "next_action_date": {"type": "string", "description": "YYYY-MM-DD"},
+                "next_action_date": {"type": "string", "format": "date", "description": "YYYY-MM-DD"},
             },
             "required": ["company", "title"],
+            "additionalProperties": False,
         },
     },
     {
         "name": "update_job_status",
         "description": f"Change a job's status. Allowed: {', '.join(STATUSES)}.",
+        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {
@@ -63,26 +85,17 @@ TOOL_SPECS = [
                 "note": {"type": "string"},
             },
             "required": ["job_id", "status"],
+            "additionalProperties": False,
         },
     },
     {
         "name": "list_jobs",
         "description": "List tracked jobs, optionally filtered by status, plus any actions due in the next 7 days.",
+        "strict": True,
         "input_schema": {
             "type": "object",
             "properties": {"status": {"type": "string", "enum": STATUSES}},
-        },
-    },
-    {
-        "name": "write_report",
-        "description": "Save a Markdown report (e.g. the fit analysis) to the reports folder and link it to a job.",
-        "input_schema": {
-            "type": "object",
-            "properties": {
-                "job_id": {"type": "integer"},
-                "markdown": {"type": "string"},
-            },
-            "required": ["job_id", "markdown"],
+            "additionalProperties": False,
         },
     },
 ]
@@ -98,6 +111,12 @@ class Toolbox:
         self.profile = profile
         self.reports_dir = Path(reports_dir)
         self.reports_dir.mkdir(parents=True, exist_ok=True)
+        self.start_run()
+
+    def start_run(self) -> None:
+        """Forget the evidence of the previous run. The agent calls this at the start of each run."""
+        self.seen: dict[str, dict] = {}       # chunk id -> search hit, for this run only
+        self.last_analysis: dict | None = None
 
     def run(self, name: str, args: dict) -> tuple[str, bool]:
         """Execute a tool. Returns (content, is_error)."""
@@ -115,10 +134,35 @@ class Toolbox:
         return fetch_posting(source)
 
     def _t_search_profile(self, query: str, k: int = 4) -> list[dict]:
+        if not 1 <= k <= 10:
+            raise ValueError("k must be between 1 and 10")
         hits = self.profile.search(query, k)
+        for hit in hits:
+            self.seen[hit["id"]] = hit
         return hits or [{"note": "no matching evidence found in the profile documents"}]
 
+    def _t_submit_analysis(self, **analysis) -> dict:
+        problems = check_analysis(analysis, self.seen)
+        if problems:
+            raise ValueError("analysis rejected, fix these problems and call submit_analysis again:\n- "
+                             + "\n- ".join(problems))
+        job_id = self.tracker.upsert_job(
+            analysis["company"], analysis["title"], url=analysis.get("url"),
+            location=analysis.get("location"), fit_score=analysis["fit_score"],
+            summary=analysis["fit_summary"])
+        stem = f"{job_id:03d}-{_slug(analysis['company'])}-{_slug(analysis['title'])}"
+        md_path = self.reports_dir / f"{stem}.md"
+        md_path.write_text(render_markdown(analysis, self.seen), encoding="utf-8")
+        # the JSON is for the evaluation scripts, the Markdown is for people
+        (self.reports_dir / f"{stem}.json").write_text(
+            json.dumps({"job_id": job_id, **analysis}, ensure_ascii=False, indent=2), encoding="utf-8")
+        self.tracker.upsert_job(analysis["company"], analysis["title"], report_path=str(md_path))
+        self.last_analysis = {"job_id": job_id, **analysis}
+        return {"job_id": job_id, "report": str(md_path)}
+
     def _t_save_job(self, company: str, title: str, **fields) -> dict:
+        if "fit_score" in fields and not 1 <= fields["fit_score"] <= 10:
+            raise ValueError("fit_score must be between 1 and 10")
         return {"job_id": self.tracker.upsert_job(company, title, **fields)}
 
     def _t_update_job_status(self, job_id: int, status: str, note: str | None = None) -> str:
@@ -130,12 +174,3 @@ class Toolbox:
         jobs = [{c: j[c] for c in cols} for j in self.tracker.list_jobs(status)]
         due = [{c: j[c] for c in cols} for j in self.tracker.due_actions(7)]
         return {"today": date.today().isoformat(), "jobs": jobs, "due_within_7_days": due}
-
-    def _t_write_report(self, job_id: int, markdown: str) -> str:
-        job = self.tracker.get(job_id)
-        if not job:
-            raise ValueError(f"no job with id {job_id}")
-        path = self.reports_dir / f"{job_id:03d}-{_slug(job['company'])}-{_slug(job['title'])}.md"
-        path.write_text(markdown, encoding="utf-8")
-        self.tracker.upsert_job(job["company"], job["title"], report_path=str(path))
-        return f"saved {path}"

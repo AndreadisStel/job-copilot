@@ -100,12 +100,19 @@ def _resp(blocks, stop):
     return NS(content=blocks, stop_reason=stop, usage=NS(input_tokens=100, output_tokens=20))
 
 
+def _analysis(evidence_id):
+    return {"company": "Acme", "title": "GPU Eng", "fit_score": 7, "fit_summary": "Good fit.",
+            "requirements": [{"requirement": "CUDA", "kind": "must", "rating": "STRONG",
+                              "evidence_ids": [evidence_id], "note": "graphlet kernels"}],
+            "top_gaps": [], "cv_bullets": []}
+
+
 def test_agent_loop_runs_tools_and_finishes(box, tmp_path):
+    cid = box.profile.search("CUDA")[0]["id"]
     script = [
         _resp([_tool_use("t1", "search_profile", {"query": "CUDA"}),
-               _tool_use("t2", "save_job", {"company": "Acme", "title": "GPU Eng", "fit_score": 7})],
-              "tool_use"),
-        _resp([_tool_use("t3", "write_report", {"job_id": 1, "markdown": "# Fit\nGood."})], "tool_use"),
+               _tool_use("t2", "search_profile", {"query": "MPI"})], "tool_use"),
+        _resp([_tool_use("t3", "submit_analysis", _analysis(cid))], "tool_use"),
         _resp([NS(type="text", text="Saved. Fit 7/10.")], "end_turn"),
     ]
     client = FakeClient(script)
@@ -126,6 +133,24 @@ def test_agent_loop_runs_tools_and_finishes(box, tmp_path):
     # every line belongs to the same run, and tool lines know their step
     assert {r["run_id"] for r in trace} == {stats.run_id}
     assert [r["step"] for r in trace if r["event"] == "tool"] == [1, 1, 2]
+
+
+def test_agent_recovers_from_rejected_analysis(box, tmp_path):
+    # first submission cites an id that was never retrieved; the error goes back and the model fixes it
+    cid = box.profile.search("CUDA")[0]["id"]
+    script = [
+        _resp([_tool_use("t1", "search_profile", {"query": "CUDA"})], "tool_use"),
+        _resp([_tool_use("t2", "submit_analysis", _analysis("made-up.md#9"))], "tool_use"),
+        _resp([_tool_use("t3", "submit_analysis", _analysis(cid))], "tool_use"),
+        _resp([NS(type="text", text="Done.")], "end_turn"),
+    ]
+    client = FakeClient(script)
+    agent = Agent(box, client=client, model="test", trace_path=None, verbose=False)
+    answer, stats = agent.ask("Analyse this posting")
+    rejected = client.calls[2]["messages"][-1]["content"][0]
+    assert rejected["is_error"] and "made-up.md#9" in rejected["content"]
+    assert stats.status == "ok"
+    assert box.last_analysis["requirements"][0]["evidence_ids"] == [cid]
 
 
 def test_agent_stops_at_max_steps(box, tmp_path):

@@ -20,15 +20,17 @@ When asked to analyse a job posting, work in this order:
 1. Get the posting text (fetch_job_posting), unless the text is already in the message.
 2. Extract the requirements, split into MUST-HAVE and NICE-TO-HAVE.
 3. For every requirement, call search_profile with its key technical words to find evidence.
-4. Rate each requirement: STRONG (clear evidence), PARTIAL (related evidence) or GAP (none).
-   Always name the source file of the evidence.
+4. Rate each requirement: STRONG (clear evidence), PARTIAL (related evidence) or GAP (none),
+   and cite the ids of the passages that support the rating.
 5. Give a fit score from 1 to 10 and explain it in two or three sentences.
 6. List the 3 most important gaps, each with the fastest concrete way to close it.
-7. Suggest up to 5 CV bullets tailored to this role.
-8. Save the job (save_job) and the full analysis (write_report), then reply with a short summary.
+7. Suggest up to 5 CV bullets tailored to this role, each citing its evidence ids.
+8. Call submit_analysis once with the whole analysis. If it returns problems, fix them and call it
+   again. Then reply with a short summary.
 
 Honesty rules, which override everything else:
 - Never invent experience. CV bullets may only rephrase evidence that search_profile returned.
+- Cite only ids that search_profile returned. A GAP cites nothing.
 - If evidence is missing, say it is a gap. Do not stretch weak evidence into a strong match.
 - Be direct about poor fits.
 """
@@ -83,6 +85,7 @@ class Agent:
     def ask(self, user_text: str) -> tuple[str, RunStats]:
         """Send one user message and run the tool loop until the model gives a final answer."""
         stats = RunStats(run_id=uuid.uuid4().hex[:12])
+        self.toolbox.start_run()
         start = time.perf_counter()
         # If this run fails, we cut the history back to here, so a chat session stays valid.
         history_len = len(self.messages)

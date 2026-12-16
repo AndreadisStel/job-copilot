@@ -18,6 +18,7 @@ TOKEN_RE = re.compile(r"[a-z0-9+#]+")
 class Chunk:
     source: str
     text: str
+    id: str = ""  # "<file>#<n>", e.g. "cv.tex#3": what the agent cites as evidence
 
 
 def _clean_latex(text: str) -> str:
@@ -72,7 +73,10 @@ class Profile:
             text = path.read_text(encoding="utf-8", errors="ignore")
             if path.suffix.lower() == ".tex":
                 text = _clean_latex(text)
-            self.chunks.extend(chunk_text(text, str(path.relative_to(self.folder))))
+            source = str(path.relative_to(self.folder))
+            for n, chunk in enumerate(chunk_text(text, source), start=1):
+                chunk.id = f"{source}#{n}"
+                self.chunks.append(chunk)
         tokens = [tokenize(c.text) for c in self.chunks]
         self._token_sets = [set(t) for t in tokens]
         # BM25Plus keeps term weights positive even in a tiny corpus (BM25Okapi gives a weight of
@@ -87,5 +91,5 @@ class Profile:
         # only chunks that share at least one word with the query count as evidence
         matching = [i for i in range(len(scores)) if self._token_sets[i] & set(q)]
         ranked = sorted(matching, key=lambda i: scores[i], reverse=True)[:k]
-        return [{"source": self.chunks[i].source, "score": round(float(scores[i]), 2),
-                 "text": self.chunks[i].text} for i in ranked]
+        return [{"id": self.chunks[i].id, "source": self.chunks[i].source,
+                 "score": round(float(scores[i]), 2), "text": self.chunks[i].text} for i in ranked]

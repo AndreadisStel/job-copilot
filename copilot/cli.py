@@ -31,10 +31,14 @@ def _print_stats(stats) -> None:
 
 
 def cmd_analyze(args) -> None:
-    agent = _agent(_toolbox())
+    toolbox = _toolbox()
+    agent = _agent(toolbox)
     answer, stats = agent.ask(f"Analyse this job posting for me: {args.source}")
     print("\n" + answer)
     _print_stats(stats)
+    if stats.status == "ok" and toolbox.last_analysis is None:
+        print("warning: the agent finished without submitting a checked analysis (no report written)")
+        raise SystemExit(1)
     if stats.status != "ok":
         raise SystemExit(1)  # non-zero exit code, so scripts and CI can see the run failed
 
