@@ -11,5 +11,5 @@ __pycache__/
 .pytest_cache/
 *.egg-info/
 
-# job postings (other people's text)
+# job postings
 postings/
