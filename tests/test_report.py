@@ -1,5 +1,6 @@
 """The grounding check: what makes the honesty rules a guarantee instead of a request."""
 import json
+from pathlib import Path
 
 import pytest
 
@@ -65,10 +66,10 @@ def test_submit_writes_report_and_json(box):
     content, is_error = box.run("submit_analysis", _analysis([_req("STRONG", [cid]), _req("GAP", [], "nice")]))
     assert not is_error, content
     job = box.tracker.get(json.loads(content)["job_id"])
-    md = open(job["report_path"]).read()
+    md = Path(job["report_path"]).read_text()
     assert "| CUDA \\| GPUs | STRONG |" in md          # pipes escaped inside table cells
     assert f"**{cid}**" in md and "Graphlet" in md     # evidence appendix quotes the chunk
-    saved = json.loads(open(job["report_path"].replace(".md", ".json")).read())
+    saved = json.loads(Path(job["report_path"]).with_suffix(".json").read_text())
     assert saved["requirements"][0]["evidence_ids"] == [cid]
     assert job["fit_score"] == 6
 

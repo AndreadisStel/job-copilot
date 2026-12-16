@@ -78,6 +78,23 @@ def cmd_status(args) -> None:
     print(f"job {args.job_id} -> {args.status}")
 
 
+def cmd_eval(args) -> None:
+    from .evaluation import PRICES, load_labels, run_eval
+    labels = load_labels(HOME / "evals" / "labels")  # fails early on a TODO rating
+    runs = len(labels) * len(args.models) * args.repeats
+    print(f"{len(labels)} postings x {len(args.models)} models x {args.repeats} repeats = {runs} runs")
+    for m in args.models:
+        if m not in PRICES:
+            print(f"note: no price for {m}, its cost will show as None")
+    if args.check:
+        print("labels OK; --check given, so nothing was run")
+        return
+    import anthropic
+    client = anthropic.Anthropic()
+    run_eval(HOME, args.models, args.repeats, client=client,
+             judge_client=None if args.no_judge else client, judge_model=args.judge_model)
+
+
 def main() -> None:
     p = argparse.ArgumentParser(prog="copilot", description="Job-search copilot")
     sub = p.add_subparsers(required=True)
@@ -98,6 +115,14 @@ def main() -> None:
     s.add_argument("status", choices=STATUSES)
     s.add_argument("--note")
     s.set_defaults(fn=cmd_status)
+
+    e = sub.add_parser("eval", help="run the agent on the labelled postings in evals/labels/")
+    e.add_argument("--models", nargs="+", default=["claude-haiku-5-5"])
+    e.add_argument("--repeats", type=int, default=3)
+    e.add_argument("--judge-model", default="claude-haiku-5-5", help="model for the LLM matcher")
+    e.add_argument("--no-judge", action="store_true", help="keyword matching only (free)")
+    e.add_argument("--check", action="store_true", help="only validate the labels and show the plan")
+    e.set_defaults(fn=cmd_eval)
 
     args = p.parse_args()
     args.fn(args)

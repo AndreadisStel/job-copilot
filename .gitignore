@@ -13,3 +13,7 @@ __pycache__/
 
 # job postings
 postings/
+
+# eval: your gold labels (self-assessment) and per-run details
+evals/labels/
+evals/runs/

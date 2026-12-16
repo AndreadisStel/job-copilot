@@ -148,7 +148,7 @@ def test_agent_recovers_from_rejected_analysis(box, tmp_path):
     ]
     client = FakeClient(script)
     agent = Agent(box, client=client, model="test", trace_path=None, verbose=False)
-    answer, stats = agent.ask("Analyse this posting")
+    _, stats = agent.ask("Analyse this posting")
     rejected = client.calls[2]["messages"][-1]["content"][0]
     assert rejected["is_error"] and "made-up.md#9" in rejected["content"]
     assert stats.status == "ok"

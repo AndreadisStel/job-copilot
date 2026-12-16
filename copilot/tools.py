@@ -138,7 +138,7 @@ class Toolbox:
             return f"Unknown tool: {name}", True
         try:
             result = fn(**args)
-        except Exception as exc:  # tool errors go back to the model, which can recover
+        except Exception as exc:  # noqa: BLE001 - tool errors go back to the model, which can recover
             return f"{type(exc).__name__}: {exc}", True
         return (result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)), False
 
