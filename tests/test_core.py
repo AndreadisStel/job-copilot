@@ -22,7 +22,9 @@ def box(tmp_path):
         r"\section*{Projects}" "\n"
         r"\item Distributed k-NN search with MPI; graphlet transformations in CUDA." "\n")
     (prof / "notes.md").write_text("Thesis: transformer for EEG, PyTorch, transfer learning.\n")
-    return Toolbox(Tracker(tmp_path / "jobs.db"), Profile(prof), tmp_path / "reports")
+    (tmp_path / "postings").mkdir()
+    return Toolbox(Tracker(tmp_path / "jobs.db"), Profile(prof), tmp_path / "reports",
+                   allowed_dirs=[tmp_path / "postings"])
 
 
 def test_profile_search_finds_evidence(box):
@@ -69,11 +71,11 @@ def test_tool_errors_are_returned_not_raised(box):
 
 
 def test_fetch_local_file_and_short_text(box, tmp_path):
-    f = tmp_path / "ad.txt"
+    f = tmp_path / "postings" / "ad.txt"
     f.write_text("Requirements: Python, PyTorch, CUDA. " * 20)
     content, is_error = box.run("fetch_job_posting", {"source": str(f)})
     assert not is_error and "PyTorch" in content
-    short = tmp_path / "short.txt"
+    short = tmp_path / "postings" / "short.txt"
     short.write_text("login required")
     content, is_error = box.run("fetch_job_posting", {"source": str(short)})
     assert is_error and "login" in content

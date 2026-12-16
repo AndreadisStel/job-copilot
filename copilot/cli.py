@@ -10,13 +10,15 @@ from .tools import Toolbox
 HOME = Path(os.environ.get("COPILOT_HOME", ".")).expanduser()
 
 
-def _toolbox() -> Toolbox:
+def _toolbox(extra_dirs: list[Path] = ()) -> Toolbox:
     profile_dir = HOME / "profile"
     if not profile_dir.exists():
         raise SystemExit(f"Missing {profile_dir}/ - put your CV (.tex/.md/.txt) and project notes there.")
     profile = Profile(profile_dir)
     print(f"profile: {len(profile.chunks)} chunks from {profile_dir}")
-    return Toolbox(Tracker(HOME / "jobs.db"), profile, HOME / "reports")
+    # the agent may read local postings only from postings/ (plus a folder the user named)
+    allowed = [HOME / "postings", *extra_dirs]
+    return Toolbox(Tracker(HOME / "jobs.db"), profile, HOME / "reports", allowed_dirs=allowed)
 
 
 def _agent(toolbox: Toolbox):
@@ -31,7 +33,9 @@ def _print_stats(stats) -> None:
 
 
 def cmd_analyze(args) -> None:
-    toolbox = _toolbox()
+    source = Path(args.source).expanduser()
+    # a file the user passes on the command line is trusted, so its folder is allowed too
+    toolbox = _toolbox([source.parent] if source.is_file() else [])
     agent = _agent(toolbox)
     answer, stats = agent.ask(f"Analyse this job posting for me: {args.source}")
     print("\n" + answer)
