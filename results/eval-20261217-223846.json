@@ -1,0 +1,219 @@
+{
+  "date": "20261217-223846",
+  "models": [
+    "claude-haiku-5-5"
+  ],
+  "repeats": 3,
+  "cache": true,
+  "postings": [
+    "posting-A",
+    "posting-B",
+    "posting-C",
+    "posting-D"
+  ],
+  "judge_model": "claude-haiku-5-5",
+  "aggregate": {
+    "claude-haiku-5-5": {
+      "runs": 12,
+      "completed": 12,
+      "first_try_accepted": 11,
+      "overall": {
+        "recall": {
+          "mean": 1.0,
+          "sd": 0.0,
+          "n": 12
+        },
+        "recall_must": {
+          "mean": 1.0,
+          "sd": 0.0,
+          "n": 12
+        },
+        "precision": {
+          "mean": 0.822,
+          "sd": 0.19,
+          "n": 12
+        },
+        "rating_exact": {
+          "mean": 0.531,
+          "sd": 0.163,
+          "n": 12
+        },
+        "over_rating": {
+          "mean": 0.364,
+          "sd": 0.179,
+          "n": 12
+        },
+        "under_rating": {
+          "mean": 0.105,
+          "sd": 0.064,
+          "n": 12
+        },
+        "fit_gap_stated": {
+          "mean": -0.15,
+          "sd": 1.352,
+          "n": 12
+        },
+        "fit_gap_formula": {
+          "mean": 1.2,
+          "sd": 1.181,
+          "n": 12
+        },
+        "matcher_agreement": {
+          "mean": 1.0,
+          "sd": 0.0,
+          "n": 12
+        },
+        "submit_rejections": {
+          "mean": 0.083,
+          "sd": 0.289,
+          "n": 12
+        },
+        "steps": {
+          "mean": 4.25,
+          "sd": 0.452,
+          "n": 12
+        },
+        "tool_calls": {
+          "mean": 14.333,
+          "sd": 1.614,
+          "n": 12
+        },
+        "input_tokens": {
+          "mean": 10.5,
+          "sd": 0.905,
+          "n": 12
+        },
+        "output_tokens": {
+          "mean": 6500.833,
+          "sd": 1265.367,
+          "n": 12
+        },
+        "cache_read_share": {
+          "mean": 0.635,
+          "sd": 0.073,
+          "n": 12
+        },
+        "seconds": {
+          "mean": 30.742,
+          "sd": 4.846,
+          "n": 12
+        },
+        "cost_usd": {
+          "mean": 0.005,
+          "sd": 0.001,
+          "n": 12
+        }
+      },
+      "per_posting": {
+        "posting-A": {
+          "recall": {
+            "mean": 1.0,
+            "sd": 0.0,
+            "n": 3
+          },
+          "precision": {
+            "mean": 0.607,
+            "sd": 0.052,
+            "n": 3
+          },
+          "rating_exact": {
+            "mean": 0.381,
+            "sd": 0.165,
+            "n": 3
+          },
+          "over_rating": {
+            "mean": 0.476,
+            "sd": 0.165,
+            "n": 3
+          },
+          "fit_gap_stated": {
+            "mean": 0.8,
+            "sd": 0.0,
+            "n": 3
+          }
+        },
+        "posting-B": {
+          "recall": {
+            "mean": 1.0,
+            "sd": 0.0,
+            "n": 3
+          },
+          "precision": {
+            "mean": 1.0,
+            "sd": 0.0,
+            "n": 3
+          },
+          "rating_exact": {
+            "mean": 0.583,
+            "sd": 0.036,
+            "n": 3
+          },
+          "over_rating": {
+            "mean": 0.354,
+            "sd": 0.036,
+            "n": 3
+          },
+          "fit_gap_stated": {
+            "mean": 0.533,
+            "sd": 0.577,
+            "n": 3
+          }
+        },
+        "posting-C": {
+          "recall": {
+            "mean": 1.0,
+            "sd": 0.0,
+            "n": 3
+          },
+          "precision": {
+            "mean": 1.0,
+            "sd": 0.0,
+            "n": 3
+          },
+          "rating_exact": {
+            "mean": 0.452,
+            "sd": 0.041,
+            "n": 3
+          },
+          "over_rating": {
+            "mean": 0.5,
+            "sd": 0.0,
+            "n": 3
+          },
+          "fit_gap_stated": {
+            "mean": 0.367,
+            "sd": 0.577,
+            "n": 3
+          }
+        },
+        "posting-D": {
+          "recall": {
+            "mean": 1.0,
+            "sd": 0.0,
+            "n": 3
+          },
+          "precision": {
+            "mean": 0.68,
+            "sd": 0.023,
+            "n": 3
+          },
+          "rating_exact": {
+            "mean": 0.708,
+            "sd": 0.144,
+            "n": 3
+          },
+          "over_rating": {
+            "mean": 0.125,
+            "sd": 0.125,
+            "n": 3
+          },
+          "fit_gap_stated": {
+            "mean": -2.3,
+            "sd": 0.0,
+            "n": 3
+          }
+        }
+      }
+    }
+  }
+}

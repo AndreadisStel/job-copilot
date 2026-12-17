@@ -1,4 +1,4 @@
-"""Prompt-injection defences: a posting is untrusted, so the fetch tool enforces hard limits."""
+"""Prompt-injection defences of the fetch tool."""
 import socket
 
 import httpx

@@ -1,4 +1,4 @@
-"""The grounding check: what makes the honesty rules a guarantee instead of a request."""
+"""Grounding check and report rendering."""
 import json
 from pathlib import Path
 

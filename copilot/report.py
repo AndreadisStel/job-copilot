@@ -1,8 +1,7 @@
-"""The fit analysis as data: check it against the evidence the agent really retrieved, then render it.
+"""Grounding check and Markdown rendering for the submitted fit analysis.
 
-The model fills a strict JSON schema (the submit_analysis tool). The checks below are what turn the
-honesty rules of the system prompt into guarantees: a requirement rated STRONG or PARTIAL must cite
-evidence, and every cited chunk id must have been returned by search_profile in this run.
+Every STRONG or PARTIAL rating and every CV bullet must cite a chunk returned by search_profile in
+the same run.
 """
 
 RATINGS = ["STRONG", "PARTIAL", "GAP"]

@@ -16,7 +16,6 @@ def _toolbox(extra_dirs: list[Path] = ()) -> Toolbox:
         raise SystemExit(f"Missing {profile_dir}/ - put your CV (.tex/.md/.txt) and project notes there.")
     profile = Profile(profile_dir)
     print(f"profile: {len(profile.chunks)} chunks from {profile_dir}")
-    # the agent may read local postings only from postings/ (plus a folder the user named)
     allowed = [HOME / "postings", *extra_dirs]
     return Toolbox(Tracker(HOME / "jobs.db"), profile, HOME / "reports", allowed_dirs=allowed)
 
@@ -34,7 +33,7 @@ def _print_stats(stats) -> None:
 
 def cmd_analyze(args) -> None:
     source = Path(args.source).expanduser()
-    # a file the user passes on the command line is trusted, so its folder is allowed too
+    # a file named on the command line is trusted, so its folder is allowed
     toolbox = _toolbox([source.parent] if source.is_file() else [])
     agent = _agent(toolbox)
     answer, stats = agent.ask(f"Analyse this job posting for me: {args.source}")
@@ -92,7 +91,8 @@ def cmd_eval(args) -> None:
     import anthropic
     client = anthropic.Anthropic()
     run_eval(HOME, args.models, args.repeats, client=client,
-             judge_client=None if args.no_judge else client, judge_model=args.judge_model)
+             judge_client=None if args.no_judge else client, judge_model=args.judge_model,
+             cache=not args.no_cache)
 
 
 def main() -> None:
@@ -121,6 +121,7 @@ def main() -> None:
     e.add_argument("--repeats", type=int, default=3)
     e.add_argument("--judge-model", default="claude-haiku-5-5", help="model for the LLM matcher")
     e.add_argument("--no-judge", action="store_true", help="keyword matching only (free)")
+    e.add_argument("--no-cache", action="store_true", help="turn prompt caching off (for comparison)")
     e.add_argument("--check", action="store_true", help="only validate the labels and show the plan")
     e.set_defaults(fn=cmd_eval)
 

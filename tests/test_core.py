@@ -205,3 +205,19 @@ def test_api_errors_end_the_run_cleanly(box, tmp_path):
         assert len(agent.messages) == 2  # earlier chat history kept, failed turn removed
     last = json.loads((tmp_path / "t.jsonl").read_text().splitlines()[-1])
     assert last["event"] == "end" and "RateLimitError" in last["error"]
+
+
+@pytest.mark.parametrize("cache", [True, False])
+def test_cache_breakpoints(box, cache):
+    usage = NS(input_tokens=50, output_tokens=10, cache_read_input_tokens=900, cache_creation_input_tokens=0)
+    resp = NS(content=[NS(type="text", text="Done.")], stop_reason="end_turn", usage=usage)
+    client = FakeClient([resp])
+    agent = Agent(box, client=client, model="test", cache=cache, trace_path=None, verbose=False)
+    _, stats = agent.ask("hi")
+    call = client.calls[0]
+    if cache:
+        assert call["system"][0]["cache_control"] == {"type": "ephemeral"}
+        assert call["cache_control"] == {"type": "ephemeral"}
+    else:
+        assert isinstance(call["system"], str) and "cache_control" not in call
+    assert stats.cache_read_tokens == 900

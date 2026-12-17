@@ -1,11 +1,7 @@
-"""Evaluation: run the agent on labelled postings and measure how often it agrees with the candidate.
+"""Evaluate the agent against gold labels: run, match requirements, score.
 
-Gold labels (evals/labels/*.toml, private) list each posting's requirements with the candidate's
-own rating. For every run we:
-  1. run `analyze` in a throw-away folder (own jobs.db, reports, traces), so real data is untouched;
-  2. match the agent's requirements to the gold ones: keywords first, an LLM for what keywords
-     can't decide, and the LLM's answers on keyword-decided items give the matcher's agreement rate;
-  3. compute recall, precision, rating agreement, over-rating, fit scores, cost and latency.
+Each run uses its own folder. Requirements are matched by keywords first and by an LLM only when
+keywords are ambiguous; the LLM's answers on keyword matches give the matcher's agreement rate.
 """
 import json
 import statistics
@@ -22,14 +18,11 @@ from .tools import Toolbox
 
 RATING_VALUE = {"STRONG": 1.0, "PARTIAL": 0.5, "GAP": 0.0}
 KIND_WEIGHT = {"must": 2, "nice": 1}
-# USD per million tokens (input, output), first-party API, December 2026
-PRICES = {"claude-haiku-5-5": (0.10, 0.50), "claude-sonnet-5-5": (2.00, 10.00),
-          "claude-opus-5-5": (4.00, 20.00)}
-CACHE_READ_FACTOR = 0.1   # cache reads cost 10% of the input price
-CACHE_WRITE_FACTOR = 1.25  # 5-minute cache writes cost 125% of the input price
+# USD per million tokens (input, output, cache read), first-party API, December 2026
+PRICES = {"claude-haiku-5-5": (0.10, 0.50, 0.01), "claude-sonnet-5-5": (2.00, 10.00, 0.10),
+          "claude-opus-5-5": (4.00, 20.00, 0.20)}
+CACHE_WRITE_FACTOR = 1.25  # 5-minute cache writes
 
-
-# ---------- labels ----------
 
 @dataclass
 class Label:
@@ -72,8 +65,6 @@ def formula_fit(reqs: list[dict]) -> float:
     points = sum(KIND_WEIGHT[r["kind"]] * RATING_VALUE[r["rating"]] for r in reqs) / weight
     return round(1 + 9 * points, 1)
 
-
-# ---------- matching ----------
 
 def keyword_candidates(text: str, gold: list[dict]) -> list[str]:
     low = text.lower()
@@ -130,13 +121,10 @@ def match(agent_reqs: list[dict], gold: list[dict], llm: dict[int, str] | None) 
             "agreement": (agree / compared) if compared else None, "compared": compared}
 
 
-# ---------- scoring ----------
-
 def score_run(analysis: dict, gold: list[dict], m: dict) -> dict:
     agent_reqs = analysis["requirements"]
     gold_by_id = {g["id"]: g for g in gold}
-    # if the agent split one gold requirement in two, take its most generous rating (strict test
-    # for over-rating)
+    # one gold item split by the agent keeps its most generous rating (strict on over-rating)
     agent_rating: dict[str, str] = {}
     for i, gid in m["mapping"].items():
         r = agent_reqs[i]["rating"]
@@ -166,7 +154,7 @@ def score_run(analysis: dict, gold: list[dict], m: dict) -> dict:
         "mismatches": [{"gold": gid, "agent": a, "gold_rating": gold_by_id[gid]["rating"]}
                        for gid, a in agent_rating.items() if a != gold_by_id[gid]["rating"]],
         "missed": [gid for gid in gold_by_id if gid not in found],
-        # private audit trail (stays in evals/runs/): which agent item went to which gold id, and how
+        # private audit trail, kept in evals/runs/ only
         "matches": [{"agent": r["requirement"], "rating": r["rating"], "gold": m["mapping"].get(i),
                      "how": m["how"].get(i)} for i, r in enumerate(agent_reqs)],
     }
@@ -175,8 +163,8 @@ def score_run(analysis: dict, gold: list[dict], m: dict) -> dict:
 def cost_usd(model: str, stats) -> float | None:
     if model not in PRICES:
         return None
-    pin, pout = PRICES[model]
-    return round((stats.input_tokens * pin + stats.cache_read_tokens * pin * CACHE_READ_FACTOR
+    pin, pout, pread = PRICES[model]
+    return round((stats.input_tokens * pin + stats.cache_read_tokens * pread
                   + stats.cache_write_tokens * pin * CACHE_WRITE_FACTOR
                   + stats.output_tokens * pout) / 1e6, 4)
 
@@ -189,21 +177,23 @@ def submit_rejections(trace_path: Path, run_id: str) -> int:
                and e.get("name") == "submit_analysis" and e.get("is_error"))
 
 
-# ---------- running ----------
-
 def run_one(label: Label, model: str, run_dir: Path, profile: Profile, postings_dir: Path,
-            client=None, judge_client=None, judge_model: str = "claude-haiku-5-5") -> dict:
+            client=None, judge_client=None, judge_model: str = "claude-haiku-5-5",
+            cache: bool = True) -> dict:
     run_dir.mkdir(parents=True, exist_ok=True)
     toolbox = Toolbox(Tracker(run_dir / "jobs.db"), profile, run_dir / "reports",
                       allowed_dirs=[postings_dir])
-    agent = Agent(toolbox, client=client, model=model, trace_path=run_dir / "traces.jsonl",
-                  verbose=False)
+    agent = Agent(toolbox, client=client, model=model, cache=cache,
+                  trace_path=run_dir / "traces.jsonl", verbose=False)
     _, stats = agent.ask(f"Analyse this job posting for me: {postings_dir / label.posting}")
-    row = {"posting": label.name, "model": model, "run_id": stats.run_id, "status": stats.status,
+    row = {"posting": label.name, "model": model, "cache": cache, "run_id": stats.run_id,
+           "status": stats.status,
            "steps": stats.steps, "tool_calls": stats.tool_calls,
            "input_tokens": stats.input_tokens, "output_tokens": stats.output_tokens,
            "cache_read_tokens": stats.cache_read_tokens, "cache_write_tokens": stats.cache_write_tokens,
            "seconds": round(stats.seconds, 1), "cost_usd": cost_usd(model, stats),
+           "cache_read_share": round(stats.cache_read_tokens / max(1, stats.input_tokens
+                                     + stats.cache_read_tokens + stats.cache_write_tokens), 3),
            "submit_rejections": submit_rejections(run_dir / "traces.jsonl", stats.run_id)}
     analysis = toolbox.last_analysis
     row["submitted"] = analysis is not None
@@ -226,7 +216,8 @@ def _mean_sd(values: list) -> dict | None:
 
 METRICS = ["recall", "recall_must", "precision", "rating_exact", "over_rating", "under_rating",
            "fit_gap_stated", "fit_gap_formula", "matcher_agreement", "submit_rejections",
-           "steps", "tool_calls", "input_tokens", "output_tokens", "seconds", "cost_usd"]
+           "steps", "tool_calls", "input_tokens", "output_tokens", "cache_read_share", "seconds",
+           "cost_usd"]
 
 
 def public_aliases(names: list[str]) -> dict[str, str]:
@@ -268,16 +259,18 @@ def print_table(agg: dict) -> None:
         m, s = cell["mean"], cell["sd"]
         return f"{m:.0%} ±{s:.0%}" if pct else f"{m:.{digits}f} ±{s:.{digits}f}"
     print(f"\n{'model':<20}{'runs':>6}{'recall':>12}{'precision':>12}{'agree':>12}"
-          f"{'over-rate':>12}{'cost $':>14}{'seconds':>14}")
+          f"{'over-rate':>12}{'cached':>10}{'cost $':>14}{'seconds':>14}")
     for model, a in agg.items():
         o = a["overall"]
         print(f"{model:<20}{a['completed']:>3}/{a['runs']:<2}{f(o['recall'], 1):>12}"
               f"{f(o['precision'], 1):>12}{f(o['rating_exact'], 1):>12}{f(o['over_rating'], 1):>12}"
+              f"{f(o['cache_read_share'], 1):>10}"
               f"{f(o['cost_usd'], digits=3):>14}{f(o['seconds']):>14}")
 
 
 def run_eval(home: Path, models: list[str], repeats: int, client=None, judge_client=None,
-             judge_model: str = "claude-haiku-5-5", out_dir: Path | None = None) -> dict:
+             judge_model: str = "claude-haiku-5-5", out_dir: Path | None = None,
+             cache: bool = True) -> dict:
     labels = load_labels(home / "evals" / "labels")
     profile = Profile(home / "profile")
     stamp = time.strftime("%Y%m%d-%H%M%S")
@@ -289,13 +282,13 @@ def run_eval(home: Path, models: list[str], repeats: int, client=None, judge_cli
                 print(f"{model} {label.name} run {n}/{repeats} ...", flush=True)
                 row = run_one(label, model, runs_root / model / f"{label.name}-{n}", profile,
                               home / "postings", client=client, judge_client=judge_client,
-                              judge_model=judge_model)
+                              judge_model=judge_model, cache=cache)
                 print(f"  status {row['status']}, recall {row.get('recall', 0):.0%}, "
                       f"agree {row.get('rating_exact') or 0:.0%}, {row['seconds']} s, "
                       f"${row['cost_usd']}", flush=True)
                 rows.append(row)
     agg = aggregate(rows)
-    result = {"date": stamp, "models": models, "repeats": repeats,
+    result = {"date": stamp, "models": models, "repeats": repeats, "cache": cache,
               "postings": [lb.name for lb in labels], "judge_model": judge_model if judge_client else None,
               "aggregate": agg}  # no gold ratings or requirement texts: those stay in evals/runs/
     aliases = anonymize(result)  # no company or job names in the public file

@@ -9,9 +9,7 @@ from .fetch import fetch_posting
 from .profile import Profile
 from .report import ANALYSIS_SCHEMA, check_analysis, render_markdown
 
-# Every tool is strict: the API guarantees that tool inputs match the schema. Strict schemas
-# need "additionalProperties": false on every object and can't use minimum/maximum, so range
-# checks (fit_score, k) are done in Python.
+# Strict schemas can't express numeric ranges, so those are checked in Python.
 TOOL_SPECS = [
     {
         "name": "fetch_job_posting",
@@ -120,7 +118,6 @@ class Toolbox:
         self.tracker = tracker
         self.profile = profile
         self.reports_dir = Path(reports_dir)
-        # folders that fetch_job_posting may read local files from
         self.allowed_dirs = [Path(d) for d in (allowed_dirs or ["postings"])]
         self.reports_dir.mkdir(parents=True, exist_ok=True)
         self.start_run()
@@ -165,7 +162,6 @@ class Toolbox:
         stem = f"{job_id:03d}-{_slug(analysis['company'])}-{_slug(analysis['title'])}"
         md_path = self.reports_dir / f"{stem}.md"
         md_path.write_text(render_markdown(analysis, self.seen), encoding="utf-8")
-        # the JSON is for the evaluation scripts, the Markdown is for people
         (self.reports_dir / f"{stem}.json").write_text(
             json.dumps({"job_id": job_id, **analysis}, ensure_ascii=False, indent=2), encoding="utf-8")
         self.tracker.upsert_job(analysis["company"], analysis["title"], report_path=str(md_path))

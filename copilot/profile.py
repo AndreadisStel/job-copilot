@@ -1,9 +1,4 @@
-"""Retrieval over my own documents (CV, project READMEs, notes) with BM25.
-
-BM25 is lexical: it scores chunks by overlapping words, weighted by how rare they are.
-No embedding model is needed, it runs instantly on a CPU, and every hit is explainable
-(you can see which words matched). Good enough for a few hundred chunks of my own text.
-"""
+"""BM25 retrieval over the candidate's documents (CV, project notes)."""
 import re
 from dataclasses import dataclass
 from pathlib import Path
@@ -79,8 +74,7 @@ class Profile:
                 self.chunks.append(chunk)
         tokens = [tokenize(c.text) for c in self.chunks]
         self._token_sets = [set(t) for t in tokens]
-        # BM25Plus keeps term weights positive even in a tiny corpus (BM25Okapi gives a weight of
-        # zero to a word that appears in half of the chunks, which hides real matches).
+        # BM25Okapi gives zero weight to words in half the chunks; BM25Plus keeps them positive.
         self._bm25 = BM25Plus(tokens) if self.chunks else None
 
     def search(self, query: str, k: int = 5) -> list[dict]:

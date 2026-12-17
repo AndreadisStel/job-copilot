@@ -4,7 +4,14 @@ from types import SimpleNamespace as NS
 
 import pytest
 
-from copilot.evaluation import formula_fit, keyword_candidates, load_labels, match, run_eval, score_run
+from copilot.evaluation import (
+    formula_fit,
+    keyword_candidates,
+    load_labels,
+    match,
+    run_eval,
+    score_run,
+)
 
 LABEL = '''
 posting = "ad.txt"
