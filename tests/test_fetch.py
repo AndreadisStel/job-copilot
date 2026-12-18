@@ -4,7 +4,7 @@ import socket
 import httpx
 import pytest
 
-from copilot import fetch
+from copilot import fetch, tools
 from copilot.db import Tracker
 from copilot.profile import Profile
 from copilot.tools import Toolbox
@@ -64,6 +64,7 @@ def test_only_text_formats(box, tmp_path):
     "http://192.168.1.1/",
 ])
 def test_private_and_non_http_urls_are_blocked(box, url):
+    box.start_run(f"Analyse {url}")                   # even when the user gave the URL
     content, is_error = box.run("fetch_job_posting", {"source": url})
     assert is_error and "BlockedSource" in content
 
@@ -83,3 +84,12 @@ def test_redirect_to_private_address_is_blocked(monkeypatch):
     monkeypatch.setattr(fetch.httpx, "get", fake_get)
     with pytest.raises(fetch.BlockedSource):
         fetch.fetch_posting("https://jobs.example.com/123")
+
+
+def test_url_named_only_in_a_posting_is_blocked(box, monkeypatch):
+    monkeypatch.setattr(tools, "fetch_posting", lambda *a, **k: AD)
+    box.start_run("Analyse https://jobs.example.com/123, thanks")
+    _, is_error = box.run("fetch_job_posting", {"source": "https://jobs.example.com/123"})
+    assert not is_error
+    content, is_error = box.run("fetch_job_posting", {"source": "https://evil.example/?cv=private+notes"})
+    assert is_error and "BlockedSource" in content

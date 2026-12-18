@@ -35,7 +35,7 @@ The loop is written directly against the Anthropic Messages API, with no agent f
 | Malformed tool input | All tools use strict JSON schemas (`strict: true`, no extra fields). Range limits are checked in Python. |
 | Truncated or refused replies | `max_tokens` is treated as truncation (its tool calls are never run), `refusal` is reported with its category, and API errors stop the run cleanly. Failed turns are rolled back from the history. |
 | Runaway loops | A step limit ends the run with status `max_steps`. |
-| Prompt injection in postings | Local files only from allowed folders (resolved through `..` and symlinks, text and HTML suffixes only). URLs must be http(s) to a public IP, and each redirect hop is checked again. Posting text is wrapped in `<untrusted_posting>` tags, and the system prompt says to treat it as data. |
+| Prompt injection in postings | Local files only from allowed folders (resolved through `..` and symlinks, text and HTML suffixes only). A URL is fetched only if the user wrote it in the message for that run, so a link inside a posting can't be used for data exfiltration. It must be http(s) to a public IP, and each redirect hop is checked again. Posting text is wrapped in `<untrusted_posting>` tags, and the system prompt says to treat it as data. |
 | Debugging | Every model call and tool call is written to `traces.jsonl` with a run id, latency, tokens, cache tokens and error flags. |
 
 ## Evaluation

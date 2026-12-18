@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 from .db import STATUSES, Tracker
-from .fetch import fetch_posting
+from .fetch import BlockedSource, fetch_posting
 from .profile import Profile
 from .report import ANALYSIS_SCHEMA, check_analysis, render_markdown
 
@@ -122,10 +122,12 @@ class Toolbox:
         self.reports_dir.mkdir(parents=True, exist_ok=True)
         self.start_run()
 
-    def start_run(self) -> None:
-        """Forget the evidence of the previous run. The agent calls this at the start of each run."""
+    def start_run(self, user_text: str = "") -> None:
+        """Reset per-run state. The agent calls this with the user's message at the start of each run."""
         self.seen: dict[str, dict] = {}       # chunk id -> search hit, for this run only
         self.last_analysis: dict | None = None
+        # URLs must come from the user, so a link in a posting can't be used for data exfiltration
+        self.user_urls = {u.rstrip(".,;:!?)'\"") for u in re.findall(r"https?://\S+", user_text)}
 
     def run(self, name: str, args: dict) -> tuple[str, bool]:
         """Execute a tool. Returns (content, is_error)."""
@@ -140,6 +142,8 @@ class Toolbox:
         return (result if isinstance(result, str) else json.dumps(result, ensure_ascii=False)), False
 
     def _t_fetch_job_posting(self, source: str) -> str:
+        if "://" in source and source not in self.user_urls:
+            raise BlockedSource("only a URL that the user wrote in this message can be fetched")
         return _wrap_untrusted(fetch_posting(source, self.allowed_dirs), source)
 
     def _t_search_profile(self, query: str, k: int = 4) -> list[dict]:

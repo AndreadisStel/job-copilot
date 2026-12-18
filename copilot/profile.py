@@ -16,14 +16,27 @@ class Chunk:
     id: str = ""  # "<file>#<n>", e.g. "cv.tex#3": what the agent cites as evidence
 
 
+_ARGS = r"(?:(?:\[[^\]]*\]|\{(?:[^{}]|\{[^{}]*\})*\}))*"
+# layout commands whose arguments are sizes or options, never text
+_LAYOUT = ("vspace|hspace|setlength|addtolength|includegraphics|rule|titlespacing|setlist|"
+           "definecolor|color|fontsize|linespread|geometry|usepackage|documentclass")
+
+
 def _clean_latex(text: str) -> str:
+    if "\\begin{document}" in text:
+        text = text.split("\\begin{document}", 1)[1].split("\\end{document}", 1)[0]
     text = re.sub(r"(?<!\\)%.*", "", text)                      # comments
+    text = re.sub(r"\\(begin|end)\{[^}]*\}" + _ARGS, " ", text)
+    text = re.sub(r"\\(" + _LAYOUT + r")\*?" + _ARGS, " ", text)
+    text = re.sub(r"\\\\(\[[^\]]*\])?", "\n", text)              # line breaks, e.g. \\[4pt]
     text = text.replace("\\&", "&").replace("\\%", "%")
     text = re.sub(r"\\(textbf|textit|emph|href\{[^}]*\})\{([^}]*)\}", r" \2", text)
     text = re.sub(r"\\item\s*", "- ", text)
     text = re.sub(r"\\[a-zA-Z]+\*?(\[[^\]]*\])?(\{[^}]*\})?", " ", text)  # other commands
-    text = text.replace("{", " ").replace("}", " ").replace("\\\\", "\n")
-    return re.sub(r"[ \t]+", " ", text)
+    text = text.replace("{", " ").replace("}", " ")
+    text = re.sub(r"\[\s*\]|\(\s*\)", " ", text)                    # emptied brackets
+    text = re.sub(r"[ \t]+", " ", text)
+    return re.sub(r"\n\s*\n(\s*\n)+", "\n\n", text)
 
 
 def tokenize(text: str) -> list[str]:

@@ -90,7 +90,7 @@ class Agent:
     def ask(self, user_text: str) -> tuple[str, RunStats]:
         """Send one user message and run the tool loop until the model gives a final answer."""
         stats = RunStats(run_id=uuid.uuid4().hex[:12])
-        self.toolbox.start_run()
+        self.toolbox.start_run(user_text)
         start = time.perf_counter()
         # rolled back on failure so a chat history stays valid
         history_len = len(self.messages)
@@ -159,10 +159,12 @@ class Agent:
                     print(f"  -> {block.name}({preview})")
                 t0 = time.perf_counter()
                 content, is_error = self.toolbox.run(block.name, block.input)
-                self._log(stats, {"event": "tool", "step": step, "name": block.name,
-                                  "input": block.input, "is_error": is_error,
-                                  "ms": round((time.perf_counter() - t0) * 1000),
-                                  "output_chars": len(content)})
+                event = {"event": "tool", "step": step, "name": block.name,
+                         "input": block.input, "is_error": is_error,
+                         "ms": round((time.perf_counter() - t0) * 1000), "output_chars": len(content)}
+                if is_error:
+                    event["error"] = content[:300]
+                self._log(stats, event)
                 results.append({"type": "tool_result", "tool_use_id": block.id,
                                 "content": content, "is_error": is_error})
             self.messages.append({"role": "user", "content": results})

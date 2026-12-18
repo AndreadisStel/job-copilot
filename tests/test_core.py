@@ -7,7 +7,7 @@ import pytest
 
 from copilot.agent import Agent
 from copilot.db import Tracker
-from copilot.profile import Profile, chunk_text
+from copilot.profile import Profile, _clean_latex, chunk_text
 from copilot.tools import Toolbox
 
 
@@ -147,8 +147,11 @@ def test_agent_recovers_from_rejected_analysis(box, tmp_path):
         _resp([NS(type="text", text="Done.")], "end_turn"),
     ]
     client = FakeClient(script)
-    agent = Agent(box, client=client, model="test", trace_path=None, verbose=False)
+    agent = Agent(box, client=client, model="test", trace_path=tmp_path / "t.jsonl", verbose=False)
     _, stats = agent.ask("Analyse this posting")
+    events = [json.loads(ln) for ln in (tmp_path / "t.jsonl").read_text().splitlines()]
+    errors = [e for e in events if e.get("event") == "tool" and e["is_error"]]
+    assert len(errors) == 1 and "made-up.md#9" in errors[0]["error"]
     rejected = client.calls[2]["messages"][-1]["content"][0]
     assert rejected["is_error"] and "made-up.md#9" in rejected["content"]
     assert stats.status == "ok"
@@ -221,3 +224,13 @@ def test_cache_breakpoints(box, cache):
     else:
         assert isinstance(call["system"], str) and "cache_control" not in call
     assert stats.cache_read_tokens == 900
+
+
+def test_latex_layout_is_stripped():
+    tex = ("\\documentclass{article}\n\\begin{document}\n\\begin{minipage}[t]{0.74\\textwidth}\n"
+           "\\vspace{0pt}\n{\\LARGE \\textbf{Jane Doe}} \\\\[4pt]\n\\end{minipage}\n"
+           "\\begin{itemize}[leftmargin=*]\n\\item Wrote \\textbf{CUDA} kernels\n\\end{itemize}\n\\end{document}")
+    text = _clean_latex(tex)
+    assert "Jane Doe" in text and "- Wrote CUDA kernels" in text
+    for noise in ("0.74", "0pt", "4pt", "[t]", "leftmargin", "article"):
+        assert noise not in text
